@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Origami Banana orders</title>
-<meta name="claude:search" content="An order list for the people running the Origami Banana shop. It shows each Deerfield Elementary order with the buyer's first name and last initial, grade, class code and the origami items to deliver, and refreshes itself every minute. Bright yellow background with white order cards.">
+<meta name="claude:search" content="An order list for the people running the Origami Banana shop. It shows each Deerfield Elementary order to deliver with the buyer's first name and last initial, grade, class code and the origami items to deliver, with a Mark as done button that every employee sees, moving delivered orders to a Done list with Undo. It refreshes itself every minute. Bright yellow background with white order cards.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&display=swap">
 <style>
   :root {
@@ -47,10 +47,10 @@
   button:hover { background: var(--blue-dark); }
   button:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
   button:disabled { background: #dfe7ff; color: #24408f; cursor: progress; }
-  #orders { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
-  #orders li {
+  .list { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+  .list li {
     display: grid;
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 2fr);
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 2fr) auto;
     gap: 4px 24px;
     align-items: start;
     padding: 18px 22px;
@@ -58,6 +58,14 @@
     border-radius: 22px;
     box-shadow: 0 1px 2px rgb(90 70 0 / .12), 0 8px 20px rgb(90 70 0 / .12);
   }
+  h2 { margin: 36px 0 14px; font-size: 24px; font-weight: 600; }
+  #done-list li { background: #fffbe0; box-shadow: none; }
+  #done-list strong, #done-list .class, #done-list .items { color: var(--soft); }
+  #done-list .who strong { text-decoration: line-through; }
+  .mark { align-self: center; white-space: nowrap; }
+  #done-list .mark { background: #ffffff; color: var(--blue); box-shadow: inset 0 0 0 2px var(--blue); }
+  #done-list .mark:hover { background: #eef3ff; }
+  .saving { color: var(--soft); font-size: 14px; }
   .who strong { display: block; font-size: 20px; font-weight: 600; line-height: 1.25; }
   .when, .label { color: var(--soft); font-size: 14px; }
   .label { display: block; }
@@ -66,8 +74,8 @@
   .error { background: #ffe3df; color: #8a1c10; }
   [hidden] { display: none !important; }
   @media (max-width: 640px) {
-    #orders li { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-    .what { grid-column: 1 / -1; }
+    .list li { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .what, .mark { grid-column: 1 / -1; }
   }
 </style>
 </head>
@@ -87,16 +95,27 @@
     </div>
   </div>
   <p class="note" id="note" hidden></p>
-  <ul id="orders"></ul>
+  <ul class="list" id="orders"></ul>
+  <h2 id="done-head" hidden>Done</h2>
+  <ul class="list" id="done-list"></ul>
 </main>
 <script>
 {
   // The order form's responses sheet, published to the web as CSV
   // (in the sheet: File > Share > Publish to web > Form Responses 1 > Comma-separated values).
   const SHEET_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQsa740ED0fk4xLkjiKveYIyRLtw57ONwIg7mZB44r1X18VOmjEVf5XPDKP1v8LmqnrqQ_-1jTIwG79/pub?gid=1338440985&single=true&output=csv';
+
+  // "Done" marks are shared through a second Google Form, so every employee sees them.
+  // Each click sends the order's ID and "Done" (or "Not done" for Undo); the newest answer for an order wins.
+  const DONE_FORM_URL = 'https://docs.google.com/forms/d/e/1FAIpQLSdtMfTTFJpB5unwAwZ27rJm-HIFkgVojPr-JxaWcvhXVV3Gbg/formResponse';     // the done form's .../formResponse address
+  const DONE_FIELDS = { id: 'entry.1083710181', status: 'entry.1126347963' }; // its entry codes, like 'entry.123456'
+  const DONE_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQ1F5WKkVq3-8HqhL327WGGAj7dJG54kh2WD8lu7xaCjRdw8dJWjrSGB71rJObcs1RJwQozYFbAPwUB/pub?gid=618801550&single=true&output=csv';      // the done form's responses sheet, published to the web as CSV
+
   const REFRESH_EVERY = 60 * 1000; // check for new orders every minute
+  const PENDING_KEY = 'origami-done-pending'; // clicks the shared sheet hasn't caught up with yet
 
   const $ = id => document.getElementById(id);
+  const sharing = !!(DONE_FORM_URL && DONE_CSV_URL && DONE_FIELDS.id && DONE_FIELDS.status);
 
   // Splits CSV text into rows of cells, keeping commas and line breaks inside quotes
   const parseCsv = text => {
@@ -117,34 +136,62 @@
     return rows.filter(row => row.some(value => value.trim()));
   };
 
+  // Turns CSV rows into objects using the header row, e.g. { timestamp, name, ... }
+  const table = rows => {
+    const [head = [], ...body] = rows;
+    const keys = head.map(h => h.trim().toLowerCase());
+    return body.map(row => Object.fromEntries(keys.map((key, i) => [key, (row[i] ?? '').trim()])));
+  };
+
+  const getCsv = async url => {
+    const response = await fetch(url + (url.includes('?') ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' });
+    if (!response.ok) throw new Error(response.status);
+    return table(parseCsv(await response.text()));
+  };
+
   // "Maya Rodriguez" -> "Maya R."
   const shortName = full => {
     const parts = full.trim().split(/\s+/);
     return parts.length > 1 ? parts[0] + ' ' + parts.at(-1)[0].toUpperCase() + '.' : parts[0];
   };
 
-  const toOrders = rows => {
-    const [head = [], ...body] = rows;
-    const col = name => head.findIndex(h => h.trim().toLowerCase() === name);
-    const at = { time: col('timestamp'), name: col('name'), deerfield: col('deerfield'), grade: col('grade'), code: col('class code'), order: col('order') };
-    return body
-      .map(row => Object.fromEntries(Object.entries(at).map(([key, i]) => [key, (row[i] ?? '').trim()])))
-      // Only Deerfield students get deliveries, so other orders are hidden
-      .filter(order => order.deerfield.toLowerCase() === 'yes' && order.name)
-      .reverse(); // newest first
-  };
+  // Clicks not yet seen in the shared sheet: { orderId: true/false }. Kept so a refresh doesn't undo them.
+  let pending = {};
+  try { pending = JSON.parse(localStorage.getItem(PENDING_KEY)) || {}; } catch {}
+  const savePending = () => { try { localStorage.setItem(PENDING_KEY, JSON.stringify(pending)); } catch {} };
+
+  let orders = [], shared = {}, saving = new Set();
+
+  const isDone = id => id in pending ? pending[id] : !!shared[id];
 
   const row = order => {
     const li = document.createElement('li');
     li.innerHTML = `
       <div class="who"><strong></strong><span class="when"></span></div>
       <div><span class="label">Grade and class code</span><span class="class"></span></div>
-      <div class="what"><span class="label">Order</span><span class="items"></span></div>`;
+      <div class="what"><span class="label">Order</span><span class="items"></span></div>
+      <button type="button" class="mark"></button>`;
     li.querySelector('strong').textContent = shortName(order.name);
-    li.querySelector('.when').textContent = order.time;
-    li.querySelector('.class').textContent = [order.grade, order.code].filter(Boolean).join(' · ');
+    li.querySelector('.when').textContent = order.timestamp;
+    li.querySelector('.class').textContent = [order.grade, order['class code']].filter(Boolean).join(' · ');
     li.querySelector('.items').textContent = order.order;
+    const button = li.querySelector('.mark');
+    button.textContent = saving.has(order.id) ? 'Saving…' : isDone(order.id) ? 'Undo' : 'Mark as done';
+    button.disabled = saving.has(order.id) || !sharing;
+    button.dataset.id = order.id;
+    if (!sharing) button.title = 'Not connected to the done form yet';
     return li;
+  };
+
+  const draw = () => {
+    const todo = orders.filter(order => !isDone(order.id));
+    const done = orders.filter(order => isDone(order.id));
+    $('orders').replaceChildren(...todo.map(row));
+    $('done-list').replaceChildren(...done.map(row));
+    $('done-head').hidden = !done.length;
+    $('done-head').textContent = 'Done (' + done.length + ')';
+    $('total').textContent = todo.length === 1 ? '1 order to deliver' : todo.length + ' orders to deliver';
+    note(orders.length ? (todo.length ? '' : 'All orders are done!') : 'No orders yet. New ones will show up here on their own.');
   };
 
   const note = (text, isError) => {
@@ -154,19 +201,20 @@
   };
 
   const load = async () => {
-    if (!SHEET_CSV_URL) {
-      $('total').textContent = 'Not connected yet';
-      note('This page will list orders once it is connected to the order sheet.');
-      return;
-    }
     $('refresh').disabled = true;
     try {
-      const response = await fetch(SHEET_CSV_URL + (SHEET_CSV_URL.includes('?') ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' });
-      if (!response.ok) throw new Error(response.status);
-      const orders = toOrders(parseCsv(await response.text()));
-      $('orders').replaceChildren(...orders.map(row));
-      $('total').textContent = orders.length === 1 ? '1 order' : orders.length + ' orders';
-      note(orders.length ? '' : 'No orders yet. New ones will show up here on their own.');
+      const [rows, marks] = await Promise.all([getCsv(SHEET_CSV_URL), sharing ? getCsv(DONE_CSV_URL) : []]);
+      orders = rows
+        // Only Deerfield students get deliveries, so other orders are hidden
+        .filter(order => order.deerfield.toLowerCase() === 'yes' && order.name)
+        .map(order => ({ ...order, id: order.timestamp + ' | ' + order.name }))
+        .reverse(); // newest first
+      shared = {};
+      for (const mark of marks) shared[mark['order id']] = mark.status.toLowerCase() === 'done';
+      // Forget clicks the shared sheet now agrees with
+      for (const id of Object.keys(pending)) if (!!shared[id] === pending[id]) delete pending[id];
+      savePending();
+      draw();
       $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     } catch {
       note("Couldn't load the orders. Check the internet connection; this page will try again in a minute.", true);
@@ -174,6 +222,31 @@
       $('refresh').disabled = false;
     }
   };
+
+  // Mark as done / Undo
+  document.querySelector('main').addEventListener('click', async event => {
+    const button = event.target.closest('.mark');
+    if (!button || button.disabled) return;
+    const id = button.dataset.id, makeDone = !isDone(id);
+    saving.add(id);
+    draw();
+    try {
+      // Google doesn't let websites read its reply, so this only fails when nothing could be sent
+      await fetch(DONE_FORM_URL, {
+        method: 'POST', mode: 'no-cors',
+        body: new URLSearchParams({ [DONE_FIELDS.id]: id, [DONE_FIELDS.status]: makeDone ? 'Done' : 'Not done' }),
+      });
+      pending[id] = makeDone;
+      savePending();
+    } catch {
+      note("Couldn't save that. Check the internet connection and try again.", true);
+    } finally {
+      saving.delete(id);
+      draw();
+      const again = document.querySelector(`.mark[data-id="${CSS.escape(id)}"]`);
+      if (again) again.focus();
+    }
+  });
 
   $('refresh').addEventListener('click', load);
   setInterval(load, REFRESH_EVERY);
