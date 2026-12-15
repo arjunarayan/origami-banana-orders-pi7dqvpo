@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Origami Banana orders</title>
+<meta name="claude:search" content="An order list for the people running the Origami Banana shop. It shows each Deerfield Elementary order with the buyer's first name and last initial, grade, class code and the origami items to deliver, and refreshes itself every minute. Bright yellow background with white order cards.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&display=swap">
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffe11a;
+    --card: #ffffff;
+    --ink: #1b1a16;
+    --soft: #6b6757;
+    --line: #e8e6dd;
+    --blue: #1557ff;
+    --blue-dark: #0d43d1;
+  }
+  * { box-sizing: border-box; min-width: 0; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.5 Outfit, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header { background: #ffffff; box-shadow: 0 2px 16px rgb(90 70 0 / .14); }
+  .bar, main { max-width: 1040px; margin: 0 auto; padding-inline: clamp(16px, 4vw, 40px); }
+  .bar { display: flex; align-items: center; gap: 16px; padding-block: 10px; }
+  .bar img { display: block; width: auto; height: clamp(56px, 8vw, 72px); border-radius: 12px; }
+  .bar h1 { margin: 0; font-size: clamp(24px, 4vw, 32px); font-weight: 600; line-height: 1.1; }
+  main { padding-block: clamp(20px, 4vw, 40px); }
+  .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
+  .total { margin: 0; font-size: clamp(22px, 3vw, 28px); font-weight: 600; }
+  .status { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: var(--ink); }
+  button {
+    min-height: 44px;
+    padding: 8px 18px;
+    border: 0;
+    border-radius: 14px;
+    background: var(--blue);
+    color: #ffffff;
+    font: inherit;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  button:hover { background: var(--blue-dark); }
+  button:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+  button:disabled { background: #dfe7ff; color: #24408f; cursor: progress; }
+  #orders { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+  #orders li {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 2fr);
+    gap: 4px 24px;
+    align-items: start;
+    padding: 18px 22px;
+    background: var(--card);
+    border-radius: 22px;
+    box-shadow: 0 1px 2px rgb(90 70 0 / .12), 0 8px 20px rgb(90 70 0 / .12);
+  }
+  .who strong { display: block; font-size: 20px; font-weight: 600; line-height: 1.25; }
+  .when, .label { color: var(--soft); font-size: 14px; }
+  .label { display: block; }
+  .what { font-weight: 500; }
+  .note { padding: 24px; background: var(--card); border-radius: 22px; font-size: 18px; text-align: center; }
+  .error { background: #ffe3df; color: #8a1c10; }
+  [hidden] { display: none !important; }
+  @media (max-width: 640px) {
+    #orders li { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .what { grid-column: 1 / -1; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <img src="origami-banana.webp" alt="Origami Banana" width="1672" height="941">
+    <h1>Orders</h1>
+  </div>
+</header>
+<main>
+  <div class="top">
+    <p class="total" id="total">Loading orders…</p>
+    <div class="status">
+      <span id="updated"></span>
+      <button type="button" id="refresh">Refresh</button>
+    </div>
+  </div>
+  <p class="note" id="note" hidden></p>
+  <ul id="orders"></ul>
+</main>
+<script>
+{
+  // The order form's responses sheet, published to the web as CSV
+  // (in the sheet: File > Share > Publish to web > Form Responses 1 > Comma-separated values).
+  const SHEET_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQsa740ED0fk4xLkjiKveYIyRLtw57ONwIg7mZB44r1X18VOmjEVf5XPDKP1v8LmqnrqQ_-1jTIwG79/pub?gid=1338440985&single=true&output=csv';
+  const REFRESH_EVERY = 60 * 1000; // check for new orders every minute
+
+  const $ = id => document.getElementById(id);
+
+  // Splits CSV text into rows of cells, keeping commas and line breaks inside quotes
+  const parseCsv = text => {
+    const rows = [[]];
+    let cell = '', quoted = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (quoted) {
+        if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+        else if (c === '"') quoted = false;
+        else cell += c;
+      } else if (c === '"') quoted = true;
+      else if (c === ',') { rows.at(-1).push(cell); cell = ''; }
+      else if (c === '\n') { rows.at(-1).push(cell.replace(/\r$/, '')); rows.push([]); cell = ''; }
+      else cell += c;
+    }
+    rows.at(-1).push(cell);
+    return rows.filter(row => row.some(value => value.trim()));
+  };
+
+  // "Maya Rodriguez" -> "Maya R."
+  const shortName = full => {
+    const parts = full.trim().split(/\s+/);
+    return parts.length > 1 ? parts[0] + ' ' + parts.at(-1)[0].toUpperCase() + '.' : parts[0];
+  };
+
+  const toOrders = rows => {
+    const [head = [], ...body] = rows;
+    const col = name => head.findIndex(h => h.trim().toLowerCase() === name);
+    const at = { time: col('timestamp'), name: col('name'), deerfield: col('deerfield'), grade: col('grade'), code: col('class code'), order: col('order') };
+    return body
+      .map(row => Object.fromEntries(Object.entries(at).map(([key, i]) => [key, (row[i] ?? '').trim()])))
+      // Only Deerfield students get deliveries, so other orders are hidden
+      .filter(order => order.deerfield.toLowerCase() === 'yes' && order.name)
+      .reverse(); // newest first
+  };
+
+  const row = order => {
+    const li = document.createElement('li');
+    li.innerHTML = `
+      <div class="who"><strong></strong><span class="when"></span></div>
+      <div><span class="label">Grade and class code</span><span class="class"></span></div>
+      <div class="what"><span class="label">Order</span><span class="items"></span></div>`;
+    li.querySelector('strong').textContent = shortName(order.name);
+    li.querySelector('.when').textContent = order.time;
+    li.querySelector('.class').textContent = [order.grade, order.code].filter(Boolean).join(' · ');
+    li.querySelector('.items').textContent = order.order;
+    return li;
+  };
+
+  const note = (text, isError) => {
+    $('note').hidden = !text;
+    $('note').textContent = text || '';
+    $('note').classList.toggle('error', !!isError);
+  };
+
+  const load = async () => {
+    if (!SHEET_CSV_URL) {
+      $('total').textContent = 'Not connected yet';
+      note('This page will list orders once it is connected to the order sheet.');
+      return;
+    }
+    $('refresh').disabled = true;
+    try {
+      const response = await fetch(SHEET_CSV_URL + (SHEET_CSV_URL.includes('?') ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' });
+      if (!response.ok) throw new Error(response.status);
+      const orders = toOrders(parseCsv(await response.text()));
+      $('orders').replaceChildren(...orders.map(row));
+      $('total').textContent = orders.length === 1 ? '1 order' : orders.length + ' orders';
+      note(orders.length ? '' : 'No orders yet. New ones will show up here on their own.');
+      $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    } catch {
+      note("Couldn't load the orders. Check the internet connection; this page will try again in a minute.", true);
+    } finally {
+      $('refresh').disabled = false;
+    }
+  };
+
+  $('refresh').addEventListener('click', load);
+  setInterval(load, REFRESH_EVERY);
+  load();
+}
+</script>
+</body>
+</html>
