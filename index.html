@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="locked">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Origami Banana orders</title>
-<meta name="claude:search" content="An order list for the people running the Origami Banana shop. It shows each Deerfield Elementary order to deliver with the buyer's first name and last initial, grade, class code and the origami items to deliver, with a Mark as done button that every employee sees, moving delivered orders to a Done list with Undo. It refreshes itself every minute. Bright yellow background with white order cards.">
+<meta name="claude:search" content="A password-protected order list for the people running the Origami Banana shop. It shows each Deerfield Elementary order to deliver with the buyer's first name and last initial, grade, class code and the origami items to deliver, with a Mark as done button that every employee sees, moving delivered orders to a Done list with Undo. It refreshes itself every minute. Bright yellow background with white order cards.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&display=swap">
 <style>
   :root {
@@ -77,9 +77,61 @@
     .list li { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
     .what, .mark { grid-column: 1 / -1; }
   }
+  /* Password screen */
+  html.locked body > :not(#gate) { display: none !important; }
+  html:not(.locked) #gate { display: none; }
+  #gate { display: grid; place-items: center; min-height: 100vh; min-height: 100dvh; padding: 16px; }
+  #gate form {
+    width: min(420px, 100%);
+    padding: 28px;
+    background: #ffffff;
+    border-radius: 28px;
+    box-shadow: 0 12px 28px rgb(90 70 0 / .18);
+    text-align: center;
+  }
+  #gate img { display: block; width: 100%; height: auto; border-radius: 18px; }
+  #gate h1 { margin: 20px 0 16px; font-size: 28px; font-weight: 600; line-height: 1.1; }
+  #gate label { display: block; margin-bottom: 8px; font-size: 18px; font-weight: 500; text-align: start; }
+  #gate input {
+    width: 100%;
+    min-height: 52px;
+    padding: 10px 16px;
+    border: 2px solid #dcd9cc;
+    border-radius: 14px;
+    background: #ffffff;
+    color: inherit;
+    font: inherit;
+    font-size: 17px;
+  }
+  #gate input:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px #c9d7ff; }
+  #gate p { margin: 10px 0 0; color: #8a1c10; font-weight: 500; text-align: start; }
+  #gate button {
+    width: 100%;
+    min-height: 54px;
+    margin-top: 16px;
+    border: 0;
+    border-radius: 16px;
+    background: var(--blue);
+    color: #ffffff;
+    font: inherit;
+    font-size: 18px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  #gate button:hover { background: var(--blue-dark); }
 </style>
 </head>
 <body>
+<div id="gate">
+  <form id="gate-form">
+    <img src="origami-banana.webp" alt="Origami Banana" width="1672" height="941">
+    <h1>Employees only</h1>
+    <label for="gate-password">Password</label>
+    <input type="password" id="gate-password" autocomplete="current-password" autocapitalize="none" spellcheck="false" required autofocus>
+    <p id="gate-wrong" role="alert" hidden>That's not the right password. Try again.</p>
+    <button type="submit">See orders</button>
+  </form>
+</div>
 <header>
   <div class="bar">
     <img src="origami-banana.webp" alt="Origami Banana" width="1672" height="941">
@@ -249,8 +301,41 @@
   });
 
   $('refresh').addEventListener('click', load);
-  setInterval(load, REFRESH_EVERY);
-  load();
+  // Orders are only fetched once the password has been entered
+  addEventListener('unlocked', () => { setInterval(load, REFRESH_EVERY); load(); }, { once: true });
+}
+</script>
+<script>
+// Password screen. This keeps casual visitors out, but it is not strong security:
+// the page's code is public, so someone who knows how to read it can get around it.
+{
+  const PASSWORD_HASH = 'fd12e1bccd69ad01944865d68efb2f4e1ad4be161a4cd5fdd952f4c268fd022f'; // SHA-256 of "origami-banana:" + the password in lowercase
+  const KEY = 'origami-employees-unlocked'; // remembers the unlock until this tab is closed
+  const $ = id => document.getElementById(id);
+  const unlock = () => {
+    document.documentElement.classList.remove('locked');
+    dispatchEvent(new Event('unlocked'));
+  };
+  const hash = async text => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))]
+    .map(byte => byte.toString(16).padStart(2, '0')).join('');
+
+  let remembered = null;
+  try { remembered = sessionStorage.getItem(KEY); } catch {}
+  if (remembered === PASSWORD_HASH) unlock();
+
+  $('gate-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const typed = $('gate-password').value.trim().toLowerCase();
+    $('gate-password').value = '';
+    if (await hash('origami-banana:' + typed) === PASSWORD_HASH) {
+      try { sessionStorage.setItem(KEY, PASSWORD_HASH); } catch {}
+      $('gate-wrong').hidden = true;
+      unlock();
+    } else {
+      $('gate-wrong').hidden = false;
+      $('gate-password').focus();
+    }
+  });
 }
 </script>
 </body>
