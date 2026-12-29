@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Origami Banana orders</title>
-<meta name="claude:search" content="A password-protected order list for the people running the Origami Banana shop. It shows each Deerfield Elementary order to deliver with the buyer's first name and last initial, grade, class code and the origami items to deliver, with a Mark as done button that every employee sees, moving delivered orders to a Done list with Undo. It refreshes itself every minute. A second tab lets employees add items to the shop with a name and an optional photo, and remove them again. Bright yellow background with white order cards.">
+<meta name="claude:search" content="A password-protected order list for the people running the Origami Banana shop. It shows each Deerfield Elementary order to deliver with the buyer's first name and last initial, grade, class code and the origami items to deliver, with a Mark as done button that every employee sees, moving delivered orders to a Done list with Undo. It refreshes itself every minute. A second tab lets employees add items to the shop with a name and an optional photo, and remove them again, and add a video link to any item. Bright yellow background with white order cards.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&display=swap">
 <style>
   :root {
@@ -91,8 +91,13 @@
   .panel { max-width: 560px; padding: clamp(20px, 4vw, 32px); background: var(--card); border-radius: 28px; box-shadow: 0 12px 28px rgb(90 70 0 / .14); }
   .panel h2 { margin: 0 0 18px; }
   .panel > label { display: block; margin-bottom: 8px; font-size: 18px; font-weight: 500; }
-  .panel input[type=text] { width: 100%; min-height: 52px; margin-bottom: 20px; padding: 10px 16px; border: 2px solid #dcd9cc; border-radius: 14px; color: inherit; font: inherit; font-size: 17px; }
-  .panel input[type=text]:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px #c9d7ff; }
+  .panel + .panel { margin-top: 24px; }
+  .panel input[type=text], .panel select { width: 100%; min-height: 52px; margin-bottom: 20px; padding: 10px 16px; border: 2px solid #dcd9cc; border-radius: 14px; color: inherit; font: inherit; font-size: 17px; }
+  .panel select { background: #ffffff; }
+  #video-link, #item-video { margin-bottom: 0; }
+  #clear-photo { margin-bottom: 20px; }
+  .item a { color: var(--blue); }
+  .panel input[type=text]:focus, .panel select:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px #c9d7ff; }
   .panel input[type=file] { display: block; width: 100%; font: inherit; }
   .panel input[type=file]::file-selector-button { min-height: 44px; margin-right: 12px; padding: 8px 18px; border: 0; border-radius: 14px; background: #f4f3ee; color: var(--ink); font: inherit; font-weight: 500; cursor: pointer; }
   .hint { margin: 8px 0 0; color: var(--soft); font-size: 15px; }
@@ -103,11 +108,12 @@
   #clear-photo, .take-off { background: #ffffff; color: var(--blue); box-shadow: inset 0 0 0 2px var(--blue); }
   #clear-photo:hover, .take-off:hover { background: #eef3ff; }
   .panel [type=submit] { width: 100%; min-height: 54px; margin-top: 16px; font-size: 18px; font-weight: 600; }
-  #item-note { margin: 16px 0 0; padding: 12px 16px; border-radius: 14px; background: #eef3ff; font-weight: 500; }
-  #item-note.error { background: #ffe3df; }
+  .panel-note { margin: 16px 0 0; padding: 12px 16px; border-radius: 14px; background: #eef3ff; font-weight: 500; }
+  .panel-note.error { background: #ffe3df; }
   .list li.item { grid-template-columns: 96px minmax(0, 1fr) auto; align-items: center; }
   .item strong { display: block; font-size: 20px; font-weight: 600; line-height: 1.25; }
-  @media (max-width: 640px) { .list li.item { grid-template-columns: 72px minmax(0, 1fr); } .take-off { grid-column: 1 / -1; } }
+  .list li.video-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+  @media (max-width: 640px) { .list li.video-row { grid-template-columns: minmax(0, 1fr) auto; } .list li.item:not(.video-row) { grid-template-columns: 72px minmax(0, 1fr); } .take-off { grid-column: 1 / -1; } }
 
   /* Password screen */
   html.locked body > :not(#gate) { display: none !important; }
@@ -197,9 +203,24 @@
     <p class="hint">Only show the origami. No faces or names, because anyone could see it.</p>
     <div class="photo" id="preview"></div>
     <button type="button" id="clear-photo" hidden>Take the photo off</button>
+    <label for="item-video">Video link (you can skip this)</label>
+    <input type="text" id="item-video" inputmode="url" autocomplete="off" placeholder="Paste a Google Drive or YouTube link">
     <button type="submit" id="add-item">Add to shop</button>
-    <p id="item-note" role="status" hidden></p>
+    <p class="panel-note" id="item-note" role="status" hidden></p>
   </form>
+  <form class="panel" id="video-form">
+    <h2>Add a video to an item</h2>
+    <label for="video-item">Which item?</label>
+    <select id="video-item" required></select>
+    <label for="video-link">Video link</label>
+    <input type="text" id="video-link" inputmode="url" autocomplete="off" placeholder="Paste a Google Drive or YouTube link" required>
+    <p class="hint">In Google Drive, share the video with "Anyone with the link" first. Only show the origami and hands: no faces, no names, and check the sound too.</p>
+    <button type="submit" id="add-video">Add video</button>
+    <p class="panel-note" id="video-note" role="status" hidden></p>
+  </form>
+  <h2>Added videos</h2>
+  <p class="note" id="videos-empty">No videos added yet.</p>
+  <ul class="list" id="video-list"></ul>
   <h2 id="items-head">Added items</h2>
   <p class="note" id="items-empty">Nothing added yet.</p>
   <ul class="list" id="item-list"></ul>
@@ -380,14 +401,57 @@
     box.replaceChildren(img);
   };
 
-  const itemNote = (text, isError) => {
-    $('item-note').hidden = !text;
-    $('item-note').textContent = text || '';
-    $('item-note').classList.toggle('error', !!isError);
+  const noteIn = id => (text, isError) => {
+    $(id).hidden = !text;
+    $(id).textContent = text || '';
+    $(id).classList.toggle('error', !!isError);
+  };
+  const itemNote = noteIn('item-note'), videoNote = noteIn('video-note');
+
+  // Videos use the same form: Item ID is "video:" + the item it belongs to, and Picture holds the link.
+  // The shop's first items aren't in the sheet, so they are listed here and go by their name.
+  const FIRST_ITEMS = ['Magic cube', 'Frog', 'Starbox', 'Crane', 'Ninja Star', 'Signature Banana', 'Balloon', 'Spear'];
+  const isVideo = item => item.id.startsWith('video:');
+
+  // Turns a Google Drive or YouTube link into the address of its player, or '' if it's neither
+  const playerLink = text => {
+    let url;
+    try { url = new URL(/^https?:/i.test(text) ? text : 'https://' + text); } catch { return ''; }
+    const host = url.hostname.replace(/^(www|m)\./, ''), path = url.pathname;
+    if (host === 'drive.google.com') {
+      const id = path.match(/\/file\/(?:u\/\d+\/)?d\/([\w-]{10,})/)?.[1] || url.searchParams.get('id');
+      return /^[\w-]{10,}$/.test(id || '') ? `https://drive.google.com/file/d/${id}/preview` : '';
+    }
+    const id = host === 'youtu.be' ? path.split('/')[1]
+      : /^youtube(-nocookie)?\.com$/.test(host) ? url.searchParams.get('v') || path.match(/^\/(?:shorts|embed|live)\/([^/]+)/)?.[1] : '';
+    return /^[\w-]{11}$/.test(id || '') ? `https://www.youtube-nocookie.com/embed/${id}` : '';
   };
 
   const drawItems = () => {
-    const items = Object.values({ ...itemRows, ...waiting }).filter(item => item.status === 'Added' && item.name);
+    const all = Object.values({ ...itemRows, ...waiting }).filter(item => item.status === 'Added' && item.name);
+    const items = all.filter(item => !isVideo(item));
+    const targets = [...FIRST_ITEMS.map(name => [name, name]), ...items.map(item => [item.id, item.name])];
+
+    // Keep the chosen item when the list is redrawn
+    const chosen = $('video-item').value;
+    $('video-item').replaceChildren(new Option('Choose an item', ''), ...targets.map(([id, name]) => new Option(name, id)));
+    $('video-item').value = targets.some(([id]) => id === chosen) ? chosen : '';
+
+    const videos = all.filter(item => isVideo(item) && targets.some(([id]) => 'video:' + id === item.id));
+    $('videos-empty').hidden = videos.length > 0;
+    $('video-list').replaceChildren(...videos.reverse().map(item => {
+      const li = document.createElement('li');
+      li.className = 'item video-row';
+      li.innerHTML = '<div><strong></strong><span class="when"></span></div><a target="_blank" rel="noopener">Watch</a><button type="button" class="take-off">Remove</button>';
+      li.querySelector('strong').textContent = item.name;
+      li.querySelector('.when').textContent = item.id in waiting ? 'On its way to the shop' : 'In the shop';
+      const link = playerLink(item.picture);
+      if (link) li.querySelector('a').href = link; else li.querySelector('a').remove();
+      li.querySelector('button').dataset.id = item.id;
+      li.querySelector('button').setAttribute('aria-label', 'Remove the ' + item.name + ' video');
+      return li;
+    }));
+
     $('items-empty').hidden = items.length > 0;
     $('item-list').replaceChildren(...items.reverse().map(item => {
       const li = document.createElement('li');
@@ -411,7 +475,7 @@
         const id = row['item id'];
         if (id) itemRows[id] = { id, name: row['item name'], picture: row.picture, status: row.status };
       }
-      for (const id of Object.keys(waiting)) if (itemRows[id]?.status === waiting[id].status) delete waiting[id];
+      for (const id of Object.keys(waiting)) if (itemRows[id]?.status === waiting[id].status && (itemRows[id].picture === waiting[id].picture || !isVideo(waiting[id]))) delete waiting[id];
       saveWaiting();
       drawItems();
     } catch {
@@ -487,10 +551,15 @@
     const button = $('add-item'), name = $('item-name').value.trim();
     if (button.disabled) return;
     if (!name) { $('item-name').value = ''; $('item-form').reportValidity(); return; }
+    const typed = $('item-video').value.trim(), link = typed && playerLink(typed);
+    if (typed && !link) return itemNote("That isn't a Google Drive or YouTube video link. Fix it, or leave it empty.", true);
+    const id = 'item-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
     button.disabled = true;
     button.textContent = 'Adding…';
     try {
-      await sendItem({ id: 'item-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7), name, picture, status: 'Added' });
+      // The video goes first: on its own it shows nowhere, so a failure in between is safe to retry
+      if (link) await sendItem({ id: 'video:' + id, name, picture: link, status: 'Added' });
+      await sendItem({ id, name, picture, status: 'Added' });
       $('item-form').reset();
       clearPhoto();
       itemNote(name + ' was sent! It can take about 5 minutes to show up in the shop.');
@@ -502,23 +571,44 @@
     }
   });
 
-  $('item-list').addEventListener('click', async event => {
+  $('video-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = $('add-video'), target = $('video-item').value;
+    if (button.disabled || !target) return;
+    const name = $('video-item').selectedOptions[0].textContent, link = playerLink($('video-link').value.trim());
+    if (!link) return videoNote("That isn't a Google Drive or YouTube video link. Copy the video's link and paste it again.", true);
+    button.disabled = true;
+    button.textContent = 'Adding…';
+    try {
+      await sendItem({ id: 'video:' + target, name, picture: link, status: 'Added' });
+      $('video-form').reset();
+      videoNote('The ' + name + ' video was sent! It can take about 5 minutes to show up in the shop.');
+    } catch {
+      videoNote("Couldn't send that. Check the internet connection and try again.", true);
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Add video';
+    }
+  });
+
+  $('view-items').addEventListener('click', async event => {
     const button = event.target.closest('.take-off');
     if (!button || button.disabled) return;
     const item = waiting[button.dataset.id] || itemRows[button.dataset.id];
-    if (!confirm('Remove ' + item.name + ' from the shop?')) return;
+    const video = isVideo(item), say = video ? videoNote : itemNote, what = video ? 'The ' + item.name + ' video' : item.name;
+    if (!confirm(video ? 'Remove the ' + item.name + ' video?' : 'Remove ' + item.name + ' from the shop?')) return;
     button.disabled = true;
     try {
       await sendItem({ ...item, picture: '', status: 'Removed' });
-      itemNote(item.name + ' was removed. It can take about 5 minutes to leave the shop.');
+      say(what + ' was removed. It can take about 5 minutes to leave the shop.');
     } catch {
       button.disabled = false;
-      itemNote("Couldn't remove that. Check the internet connection and try again.", true);
+      say("Couldn't remove that. Check the internet connection and try again.", true);
     }
   });
 
   setPicture('');
-  $('add-item').disabled = !itemsReady;
+  $('add-item').disabled = $('add-video').disabled = !itemsReady;
   if (!itemsReady) itemNote('Adding items is not connected yet.');
 
   for (const tab of document.querySelectorAll('[data-view]')) {
